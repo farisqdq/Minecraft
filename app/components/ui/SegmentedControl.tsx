@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, type ComponentType, type KeyboardEvent } from "react";
+import { useLayoutEffect, useRef, useState, type ComponentType, type KeyboardEvent } from "react";
 import type { IconProps } from "../icons";
 import styles from "./SegmentedControl.module.css";
 
@@ -23,6 +23,21 @@ export default function SegmentedControl<T extends string>({
   size?: "sm" | "md";
 }) {
   const refs = useRef<(HTMLButtonElement | null)[]>([]);
+  // One pill that glides to the chosen option; until it is measured the
+  // chosen option paints its own background so nothing flashes.
+  const [pill, setPill] = useState<{ x: number; w: number } | null>(null);
+  const at = options.findIndex((o) => o.value === value);
+
+  useLayoutEffect(() => {
+    const measure = () => {
+      const el = refs.current[at];
+      if (!el) return;
+      setPill((p) => (p && p.x === el.offsetLeft && p.w === el.offsetWidth ? p : { x: el.offsetLeft, w: el.offsetWidth }));
+    };
+    measure();
+    window.addEventListener("resize", measure);
+    return () => window.removeEventListener("resize", measure);
+  }, [at, options.length, size]);
 
   function onKey(e: KeyboardEvent<HTMLDivElement>) {
     const at = options.findIndex((o) => o.value === value);
@@ -37,6 +52,9 @@ export default function SegmentedControl<T extends string>({
 
   return (
     <div role="radiogroup" aria-label={label} className={`${styles.group} ${size === "sm" ? styles.sm : ""}`} onKeyDown={onKey}>
+      {pill && at >= 0 && (
+        <span aria-hidden="true" className={styles.pill} style={{ transform: `translateX(${pill.x}px)`, width: pill.w }} />
+      )}
       {options.map((o, i) => {
         const on = o.value === value;
         const Icon = o.icon;
@@ -52,7 +70,7 @@ export default function SegmentedControl<T extends string>({
             aria-label={o.hideLabel ? o.label : undefined}
             title={o.hideLabel ? o.label : undefined}
             tabIndex={on ? 0 : -1}
-            className={`${styles.option} ${on ? styles.on : ""}`}
+            className={`${styles.option} ${on ? (pill ? styles.onLive : styles.on) : ""}`}
             onClick={() => onChange(o.value)}
           >
             {Icon && <Icon size={16} />}

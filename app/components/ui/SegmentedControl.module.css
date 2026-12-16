@@ -1,4 +1,5 @@
 .group {
+  position: relative;
   display: inline-flex;
   align-items: stretch;
   gap: 2px;
@@ -31,10 +32,38 @@
   color: var(--ink);
 }
 
+.on,
+.onLive {
+  color: var(--ink);
+}
+
 .on {
   background: var(--surface);
-  color: var(--ink);
   box-shadow: var(--shadow-sm), 0 0 0 1px var(--line);
+}
+
+/* The moving pill. Position leads and width catches up, so the front edge
+   moves first and the back edge follows. */
+.pill {
+  position: absolute;
+  top: 2px;
+  bottom: 2px;
+  left: 0;
+  border-radius: var(--radius-6);
+  background: var(--surface);
+  box-shadow: var(--shadow-sm), 0 0 0 1px var(--line);
+  pointer-events: none;
+  transition: transform 200ms cubic-bezier(0.2, 0.8, 0.3, 1), width 300ms cubic-bezier(0.2, 0.8, 0.3, 1);
+}
+
+.option {
+  position: relative;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pill {
+    transition: none;
+  }
 }
 
 .option:focus-visible {

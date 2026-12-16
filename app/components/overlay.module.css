@@ -249,3 +249,30 @@
     max-width: none;
   }
 }
+
+/* Hold-to-confirm for destructive actions */
+.holdBtn {
+  position: relative;
+  overflow: hidden;
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: none;
+}
+
+.holdFill {
+  position: absolute;
+  inset: 0;
+  background: var(--expense-strong);
+  transform: scaleX(0);
+  transform-origin: left;
+  transition: transform 220ms ease-out;
+}
+
+.holding .holdFill {
+  transform: scaleX(1);
+  transition: transform 800ms linear;
+}
+
+.holdLabel {
+  position: relative;
+}

@@ -37,15 +37,31 @@
 
 .end {
   right: 0;
+  --ox: right;
 }
 
 .start {
   left: 0;
+  --ox: left;
 }
 
 .up {
   top: auto;
   bottom: calc(100% + 4px);
+  --oy: bottom;
+}
+
+/* Scales out from the button that opened it, not from the middle. */
+.menu {
+  transform-origin: var(--ox, right) var(--oy, top);
+  animation: menuIn 160ms cubic-bezier(0.2, 0.8, 0.3, 1);
+}
+
+@keyframes menuIn {
+  from {
+    opacity: 0;
+    transform: scale(0.92);
+  }
 }
 
 .item {
