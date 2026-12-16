@@ -197,6 +197,15 @@
   .btn.ghost:hover { color: var(--expense); }
   .btn.small { padding: 5px 10px; font-size: 12px; }
   .btn[disabled] { opacity: 0.5; cursor: not-allowed; }
+  /* Hold-to-confirm delete buttons */
+  .btn[data-remove-prop], .btn[data-remove-txn] { position: relative; overflow: hidden; user-select: none; -webkit-user-select: none; touch-action: none; }
+  .btn[data-remove-prop]::before, .btn[data-remove-txn]::before {
+    content: ""; position: absolute; inset: 0; background: var(--expense-soft);
+    transform: scaleX(0); transform-origin: left; transition: transform 220ms ease-out; pointer-events: none;
+  }
+  .btn.holding::before { transform: scaleX(1); transition: transform 800ms linear; }
+  .btn.holding { color: var(--expense); }
+  @media (prefers-reduced-motion: reduce) { .btn[data-remove-prop]::before, .btn[data-remove-txn]::before { transition: none; } }
 
   /* ---------- Form ---------- */
   .form-card {
@@ -450,7 +459,7 @@
         <div class="prop-row"><span class="l">Repairs &amp; expenses</span><span class="v neg num">${fmt.format(t.expense)}</span></div>
         <div class="prop-row"><span class="l">Net</span><span class="v ${t.net>=0?'pos':'neg'} num">${t.net>=0?'':'−'}${fmt.format(Math.abs(t.net))}</span></div>
         <div class="prop-actions">
-          <button type="button" class="btn small ghost" data-remove-prop="${p.id}">Remove property</button>
+          <button type="button" class="btn small ghost" data-remove-prop="${p.id}" title="Press and hold to remove">Remove property</button>
         </div>`;
       grid.appendChild(card);
     }
@@ -499,7 +508,7 @@
         <td><span class="tag ${t.type}">${t.type === 'rent' ? 'Rent' : 'Expense'}</span></td>
         <td>${escapeHtml(t.detail || '')}${t.note ? `<div style="color:var(--muted);font-size:12px;margin-top:2px;">${escapeHtml(t.note)}</div>` : ''}</td>
         <td class="amt num ${t.type === 'rent' ? 'pos' : 'neg'}">${t.type === 'rent' ? '+' : '−'}${fmt.format(t.amount)}</td>
-        <td><button type="button" class="btn small ghost row-del" data-remove-txn="${t.id}" aria-label="Delete transaction">Delete</button></td>
+        <td><button type="button" class="btn small ghost row-del" data-remove-txn="${t.id}" aria-label="Delete transaction (press and hold)" title="Press and hold to delete">Delete</button></td>
       </tr>`).join('');
   }
 
@@ -546,31 +555,60 @@
     }
   }
 
-  el('propertiesGrid').addEventListener('click', (e) => {
-    const btn = e.target.closest('button[data-remove-prop]');
-    if (!btn) return;
-    const id = btn.dataset.removeProp;
-    const has = txns.some(t => t.propertyId === id);
-    if (has && !confirm('This property has transactions in the ledger. Remove it anyway? (Its past transactions will stay in the ledger.)')) return;
+  function removeProperty(id) {
     if (usingDb) {
       db.doc('properties/' + id).delete().catch(showError);
     } else {
       properties = properties.filter(p => p.id !== id);
       renderAll();
     }
-  });
+  }
 
-  el('ledgerBody').addEventListener('click', (e) => {
-    const btn = e.target.closest('button[data-remove-txn]');
-    if (!btn) return;
-    const id = btn.dataset.removeTxn;
+  function removeTxn(id) {
     if (usingDb) {
       db.doc('transactions/' + id).delete().catch(showError);
     } else {
       txns = txns.filter(t => t.id !== id);
       renderAll();
     }
-  });
+  }
+
+  // Hold to confirm: delete buttons need a press-and-hold (~800ms). A fill grows
+  // across the button while held and drains back if released early.
+  (function holdToDelete() {
+    const HOLD_MS = 800;
+    let timer = null, active = null;
+    function stop() {
+      clearTimeout(timer); timer = null;
+      if (active) { active.classList.remove('holding'); active = null; }
+    }
+    function start(btn) {
+      if (active) return;
+      active = btn;
+      btn.classList.add('holding');
+      timer = setTimeout(() => {
+        const b = btn;
+        timer = null; active = null;
+        if (b.dataset.removeProp) removeProperty(b.dataset.removeProp);
+        else if (b.dataset.removeTxn) removeTxn(b.dataset.removeTxn);
+      }, HOLD_MS);
+    }
+    const sel = 'button[data-remove-prop], button[data-remove-txn]';
+    document.addEventListener('pointerdown', (e) => {
+      const btn = e.target.closest && e.target.closest(sel);
+      if (btn && e.button === 0) start(btn);
+    });
+    ['pointerup', 'pointercancel'].forEach(t => document.addEventListener(t, stop));
+    document.addEventListener('pointerout', (e) => {
+      if (active && e.target === active && !active.contains(e.relatedTarget)) stop();
+    });
+    document.addEventListener('keydown', (e) => {
+      const btn = e.target.closest && e.target.closest(sel);
+      if (btn && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); if (!e.repeat) start(btn); }
+    });
+    document.addEventListener('keyup', (e) => { if (e.key === 'Enter' || e.key === ' ') stop(); });
+    document.addEventListener('contextmenu', (e) => { if (e.target.closest && e.target.closest(sel)) e.preventDefault(); });
+  })();
 
   el('filterProperty').addEventListener('change', renderLedger);
   el('filterType').addEventListener('change', renderLedger);
