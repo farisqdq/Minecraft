@@ -1,5 +1,5 @@
 import { prisma } from "@/lib/prisma";
-import { afterFailure, lockedFor } from "@/lib/throttle-rules";
+import { LOCK_MS, WINDOW_MS, afterFailure, lockedFor } from "@/lib/throttle-rules";
 
 export * from "@/lib/throttle-rules";
 
@@ -45,4 +45,68 @@ export async function clearFailures(key: string) {
     prisma.loginThrottle.deleteMany({ where: { key } }),
     prisma.loginThrottle.deleteMany({ where: { updatedAt: { lt: dayAgo } } }),
   ]);
+}
+
+type AttemptKey = { key: string | null; max: number };
+
+/**
+ * Count a sign-in attempt BEFORE the password is looked at, in one atomic
+ * statement. Counting only after a wrong answer leaves a gap: a hundred
+ * guesses sent at the same moment would all read "no failures yet" and all
+ * be checked. Here the sixth of them is refused whatever it contains.
+ *
+ * Follow with failAttempt when the answer was wrong, or passAttempt when it
+ * was right (or was only half an answer, like a password with no code yet).
+ */
+export async function takeAttempt(entries: AttemptKey[]): Promise<{ allowed: boolean }> {
+  let allowed = true;
+  const windowSecs = WINDOW_MS / 1000;
+  for (const { key, max } of entries) {
+    if (!key) continue;
+    const [row] = await prisma.$queryRaw<{ failures: number; locked: boolean }[]>`
+      INSERT INTO "LoginThrottle" AS t ("key", "failures", "windowStart", "lockedUntil", "updatedAt")
+      VALUES (${key}, 1, timezone('utc', now()), NULL, timezone('utc', now()))
+      ON CONFLICT ("key") DO UPDATE SET
+        "failures" = CASE WHEN t."windowStart" > timezone('utc', now()) - make_interval(secs => ${windowSecs}::double precision)
+          THEN t."failures" + 1 ELSE 1 END,
+        "windowStart" = CASE WHEN t."windowStart" > timezone('utc', now()) - make_interval(secs => ${windowSecs}::double precision)
+          THEN t."windowStart" ELSE timezone('utc', now()) END,
+        "updatedAt" = timezone('utc', now())
+      RETURNING "failures", COALESCE("lockedUntil" > timezone('utc', now()), false) AS locked`;
+    if (row.locked || row.failures > max) allowed = false;
+  }
+  return { allowed };
+}
+
+/** The answer was wrong. Pauses any key that has reached its ceiling, and says which were paused just now. */
+export async function failAttempt(entries: AttemptKey[]): Promise<string[]> {
+  const now = new Date();
+  const paused: string[] = [];
+  for (const { key, max } of entries) {
+    if (!key) continue;
+    const r = await prisma.loginThrottle.updateMany({
+      where: { key, failures: { gte: max }, OR: [{ lockedUntil: null }, { lockedUntil: { lte: now } }] },
+      data: { lockedUntil: new Date(now.getTime() + LOCK_MS) },
+    });
+    if (r.count === 1) paused.push(key);
+  }
+  return paused;
+}
+
+/**
+ * The answer was right: wipe the account's count, and give the address its
+ * one attempt back without forgiving the wrong ones it has made.
+ */
+export async function passAttempt(entries: AttemptKey[]) {
+  for (const { key } of entries) {
+    if (!key) continue;
+    if (key.startsWith("ip:")) await refundAttempt([{ key, max: 0 }]);
+    else await clearFailures(key);
+  }
+}
+
+/** Take back an attempt that turned out not to be a guess. */
+export async function refundAttempt(entries: AttemptKey[]) {
+  const keys = entries.map((e) => e.key).filter((k): k is string => Boolean(k));
+  await prisma.loginThrottle.updateMany({ where: { key: { in: keys }, failures: { gt: 0 } }, data: { failures: { decrement: 1 } } });
 }

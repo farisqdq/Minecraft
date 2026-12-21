@@ -24,7 +24,7 @@ test("the first wrong password starts a count of one, unpaused", () => {
   assert.equal(lockedFor(row, T0), 0);
 });
 
-test("wrong passwords inside the window add up; the tenth pauses the account", () => {
+test("wrong passwords inside the window add up; the fifth pauses the account", () => {
   let row = afterFailure(null, MAX_PER_ACCOUNT, T0);
   for (let i = 2; i < MAX_PER_ACCOUNT; i++) {
     row = afterFailure(row, MAX_PER_ACCOUNT, later(i * 1000));

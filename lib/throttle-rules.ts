@@ -2,14 +2,14 @@
  * The arithmetic behind sign-in throttling, kept free of any database import
  * so it can be tested on its own. lib/throttle.ts wraps it with storage.
  *
- * The rules are plain: ten wrong passwords for one account inside fifteen
+ * The rules are plain: five wrong passwords for one account inside fifteen
  * minutes and that account is paused for fifteen minutes; forty wrong
  * passwords from one address inside fifteen minutes, across any accounts,
  * and that address is paused the same way. A right password clears the
  * account's count.
  *
  * Pausing by account is a trade: someone who knows your email can pause your
- * sign-in on purpose by getting your password wrong ten times. The pause is
+ * sign-in on purpose by getting your password wrong five times. The pause is
  * kept short for exactly that reason — fifteen minutes is an annoyance, not
  * a lockout — and the door stays shut to guessing meanwhile, which is the
  * outcome that matters. A tenant who is stuck can be handed a fresh code by
@@ -18,7 +18,7 @@
 
 export const WINDOW_MS = 15 * 60 * 1000;
 export const LOCK_MS = 15 * 60 * 1000;
-export const MAX_PER_ACCOUNT = 10;
+export const MAX_PER_ACCOUNT = 5;
 export const MAX_PER_IP = 40;
 
 export type ThrottleRow = {

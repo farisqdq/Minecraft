@@ -74,6 +74,7 @@ export default function AdminClient({
   const linkRef = useRef<HTMLInputElement>(null);
   const [editEmail, setEditEmail] = useState("");
   const [editName, setEditName] = useState("");
+  const [editPassword, setEditPassword] = useState("");
 
   const account = data.accounts.find((a) => a.id === accountId) ?? null;
   const company = data.companies.find((c) => c.id === companyId) ?? null;
@@ -140,6 +141,7 @@ export default function AdminClient({
     setCopied(false);
     setEditEmail(a.email);
     setEditName(a.name);
+    setEditPassword("");
   }
 
   /**
@@ -423,7 +425,8 @@ export default function AdminClient({
               style={{ marginTop: 0 }}
               onSubmit={async (e) => {
                 e.preventDefault();
-                await send(`/api/admin/accounts/${account.id}`, "PATCH", { email: editEmail, name: editName }, "Account updated.");
+                await send(`/api/admin/accounts/${account.id}`, "PATCH", { email: editEmail, name: editName, password: editPassword }, "Account updated.");
+                setEditPassword("");
               }}
             >
               <input
@@ -442,6 +445,17 @@ export default function AdminClient({
                 value={editName}
                 onChange={(e) => setEditName(e.target.value)}
               />
+              {editEmail.trim().toLowerCase() !== account.email && (
+                <input
+                  type="password"
+                  required
+                  aria-label="Your current password"
+                  placeholder="Your password"
+                  autoComplete="current-password"
+                  value={editPassword}
+                  onChange={(e) => setEditPassword(e.target.value)}
+                />
+              )}
               <button
                 type="submit"
                 className={`${styles.btn} ${styles.small}`}
@@ -453,7 +467,8 @@ export default function AdminClient({
               </button>
             </form>
             <p className={styles.helpText} style={{ marginTop: 6 }}>
-              The email is what they sign in with and where reset links go. They aren&apos;t signed out by a change.
+              The email is what they sign in with and where reset links go. Changing it needs
+              your own password, and the old address is sent a link to undo it. They aren&apos;t signed out by a change.
             </p>
 
             <h3 className={styles.moHeading}>On these LLCs</h3>

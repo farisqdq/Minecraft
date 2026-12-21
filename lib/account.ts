@@ -2,7 +2,7 @@ import bcrypt from "bcryptjs";
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getCurrentUser } from "@/lib/session";
-import { MAX_PER_ACCOUNT, isThrottled, pauseMessage, recordFailure, clearFailures } from "@/lib/throttle";
+import { MAX_PER_ACCOUNT, clearFailures, failAttempt, isThrottled, pauseMessage, takeAttempt } from "@/lib/throttle";
 import { open } from "@/lib/sealed";
 import { verifyTotp } from "@/lib/totp";
 
@@ -31,8 +31,10 @@ export async function reauthPaused(userId: string) {
 }
 
 export async function checkPassword(user: AccountUser, password: unknown): Promise<boolean> {
+  const keys = [{ key: reauthKey(user.id), max: MAX_PER_ACCOUNT }];
+  if (!(await takeAttempt(keys)).allowed) return false;
   const ok = typeof password === "string" && password.length <= 200 && (await bcrypt.compare(password, user.passwordHash));
-  if (!ok) await recordFailure([{ key: reauthKey(user.id), max: MAX_PER_ACCOUNT }]);
+  if (!ok) await failAttempt(keys);
   else await clearFailures(reauthKey(user.id));
   return ok;
 }
@@ -43,12 +45,15 @@ export async function checkPassword(user: AccountUser, password: unknown): Promi
  */
 export async function checkCode(user: AccountUser, code: unknown): Promise<boolean> {
   if (typeof code !== "string" || !user.totpSecret) return false;
+  const keys = [{ key: reauthKey(user.id), max: MAX_PER_ACCOUNT }];
+  if (!(await takeAttempt(keys)).allowed) return false;
   const secret = open(user.totpSecret);
   const step = secret ? verifyTotp({ secret, code, lastStep: user.totpLastStep }) : null;
   if (step == null) {
-    await recordFailure([{ key: reauthKey(user.id), max: MAX_PER_ACCOUNT }]);
+    await failAttempt(keys);
     return false;
   }
+  await clearFailures(reauthKey(user.id));
   const claimed = await prisma.user.updateMany({
     where: { id: user.id, OR: [{ totpLastStep: null }, { totpLastStep: { lt: step } }] },
     data: { totpLastStep: step },

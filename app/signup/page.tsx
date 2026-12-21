@@ -21,6 +21,7 @@ function SignupForm() {
   const [code, setCode] = useState(inviteToken);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
+  const [checkEmail, setCheckEmail] = useState(false);
 
   async function onSubmit(e: FormEvent) {
     e.preventDefault();
@@ -37,6 +38,12 @@ function SignupForm() {
     if (!res.ok) {
       setLoading(false);
       setError(data?.error || "Something went wrong. Please try again.");
+      return;
+    }
+
+    if (data?.checkEmail) {
+      setLoading(false);
+      setCheckEmail(true);
       return;
     }
 
@@ -63,6 +70,14 @@ function SignupForm() {
             : "Create an account, set up your LLC, and start tracking your properties."}
         </p>
       </div>
+      {checkEmail ? (
+        <div className="authCard">
+          <p className="authNote">
+            Check <strong>{email}</strong>. We sent a link to finish setting up; it lasts a day. Look in spam if it
+            isn&apos;t there in a minute or two.
+          </p>
+        </div>
+      ) : (
       <form className="authCard" onSubmit={onSubmit}>
         {error && <div className="authError">{error}</div>}
         <div className="field">
@@ -116,6 +131,7 @@ function SignupForm() {
           {loading ? "Creating account…" : "Create account"}
         </button>
       </form>
+      )}
       <div className="authFoot">
         Already have an account?{" "}
         <Link href={`/login?callbackUrl=${encodeURIComponent(callbackUrl)}`}>Sign in</Link>

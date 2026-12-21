@@ -1,6 +1,4 @@
-import { notFound, redirect } from "next/navigation";
-import { getCurrentUser } from "@/lib/session";
-import { requireAdmin } from "@/lib/admin-db";
+import { requireAdminPage } from "@/lib/admin-db";
 import { openRepairCount } from "@/lib/requests";
 import { getSummary, phoneBackupConfigured, phoneBackupHost, isBackupDown } from "@/lib/phone-backup";
 import PhonesClient from "./PhonesClient";
@@ -12,9 +10,7 @@ import PhonesClient from "./PhonesClient";
  * refreshes from there.
  */
 export default async function PhonesPage() {
-  if (!(await getCurrentUser())) redirect("/login");
-  const admin = await requireAdmin();
-  if (!admin) notFound();
+  const admin = await requireAdminPage();
   const openRepairs = await openRepairCount(admin.id);
 
   let initial: any = { configured: phoneBackupConfigured(), host: phoneBackupHost() };

@@ -24,18 +24,18 @@ const currentUser = cache(async () => {
   if (session?.kind !== "user" || !session.user?.id) return null;
   const user = await prisma.user.findUnique({
     where: { id: session.user.id },
-    select: { id: true, name: true, email: true, sessionVersion: true, isAdmin: true },
+    select: { id: true, name: true, email: true, sessionVersion: true, isAdmin: true, totpSecret: true },
   });
   // Deleted, or signed out everywhere since this token was issued.
   if (!user || user.sessionVersion !== (session.sv ?? 0)) return null;
-  return { id: user.id, name: user.name ?? "", email: user.email, isAdmin: isAdminAccount(user) };
+  return { id: user.id, name: user.name ?? "", email: user.email, isAdmin: isAdminAccount(user), twoFactor: Boolean(user.totpSecret) };
 });
 
 export async function getCurrentUserId(): Promise<string | null> {
   return (await currentUser())?.id ?? null;
 }
 
-export async function getCurrentUser(): Promise<{ id: string; name: string; email: string; isAdmin: boolean } | null> {
+export async function getCurrentUser(): Promise<{ id: string; name: string; email: string; isAdmin: boolean; twoFactor: boolean } | null> {
   return currentUser();
 }
 

@@ -7,6 +7,7 @@ export async function POST(req: Request) {
   const user = await accountUser();
   if (!user) return unauthorized();
   if (!user.totpSecret) return bad("Two-factor isn't on.", 409);
+  if (user.isAdmin) return bad("Admin accounts must keep two-factor on.", 403);
   const paused = await reauthPaused(user.id);
   if (paused) return paused;
 

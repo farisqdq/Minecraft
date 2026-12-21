@@ -3,6 +3,10 @@ import { prisma } from "@/lib/prisma";
 import { adminSnapshot, companyFileUrls, logAdmin, requireAdmin } from "@/lib/admin-db";
 import { planAccountDeletion } from "@/lib/admin";
 import { releaseBlob } from "@/lib/blob-release";
+import { accountUser, checkPassword, reauthPaused } from "@/lib/account";
+import { sendEmail } from "@/lib/email";
+import { siteOrigin } from "@/lib/site";
+import { emailChangedEmail, makeUndoToken } from "@/lib/account-links";
 
 /**
  * Account-level actions: admin on or off, sign out everywhere, two-factor
@@ -46,10 +50,23 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
         detail.push(`name was ${target.name || "blank"}`);
       }
     }
+    // The email is the way into the account, so moving it asks for the
+    // admin's own password: a session left open isn't enough to take one over.
+    if (changes.email) {
+      const self = await accountUser();
+      if (!self) return NextResponse.json({ error: "Not found" }, { status: 404 });
+      const paused = await reauthPaused(self.id);
+      if (paused) return paused;
+      if (!(await checkPassword(self, body.password))) {
+        return NextResponse.json({ error: "Enter your own current password to change an email." }, { status: 403 });
+      }
+    }
     if (Object.keys(changes).length > 0) {
       try {
         await prisma.$transaction(async (tx) => {
           await tx.user.update({ where: { id }, data: changes });
+          // A reset link already sent to the old address stops working.
+          if (changes.email) await tx.passwordReset.deleteMany({ where: { userId: id, usedAt: null } });
           await logAdmin(admin, "account.edit", changes.email ?? target.email, detail.join(", "), tx);
         });
       } catch (e) {
@@ -57,6 +74,12 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
           return NextResponse.json({ error: "Another account already uses that email." }, { status: 409 });
         }
         throw e;
+      }
+      if (changes.email) {
+        const undo = makeUndoToken(process.env.NEXTAUTH_SECRET ?? "", { userId: id, oldEmail: target.email });
+        const link = `${siteOrigin(req.url)}/undo-email?token=${encodeURIComponent(undo)}`;
+        const told = await sendEmail({ to: target.email, ...emailChangedEmail(changes.email, link) });
+        if (!told.sent) console.error("email-change notice not sent:", told.reason);
       }
     }
   }
