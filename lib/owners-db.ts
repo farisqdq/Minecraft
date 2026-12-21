@@ -1,3 +1,4 @@
+import { breachedPasswordProblem } from "@/lib/pwned";
 import { Prisma } from "@prisma/client";
 import bcrypt from "bcryptjs";
 import { prisma } from "@/lib/prisma";
@@ -339,6 +340,8 @@ export async function acceptOwnerInvite(opts: {
     }
     ownerId = existing.id;
   } else {
+    const breached = await breachedPasswordProblem(opts.password);
+    if (breached) return { ok: false, status: 400, error: breached };
     const passwordHash = await bcrypt.hash(opts.password, 12);
     const name = opts.name || invite.name || invite.email.split("@")[0];
     const row = existing

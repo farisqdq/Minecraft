@@ -1,6 +1,4 @@
-import { notFound, redirect } from "next/navigation";
-import { getCurrentUser } from "@/lib/session";
-import { requireAdmin } from "@/lib/admin-db";
+import { requireAdminPage } from "@/lib/admin-db";
 import { openRepairCount } from "@/lib/requests";
 import { activityFor, activityPeople } from "@/lib/activity-db";
 import type { ActorKind } from "@/lib/activity";
@@ -18,9 +16,7 @@ export default async function ActivityPage({
 }: {
   searchParams: Promise<{ who?: string; before?: string; changes?: string }>;
 }) {
-  if (!(await getCurrentUser())) redirect("/login");
-  const admin = await requireAdmin();
-  if (!admin) notFound();
+  const admin = await requireAdminPage();
 
   const { who, before, changes } = await searchParams;
   const m = /^(user|tenant|owner):(.+)$/.exec(who ?? "");

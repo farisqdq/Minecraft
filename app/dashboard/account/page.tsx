@@ -24,6 +24,7 @@ export default async function AccountPage() {
       openRepairs={openRepairs}
       email={user.email}
       userLabel={me.name || me.email}
+      admin={me.isAdmin}
       initialTwoFactor={{
         enabled: Boolean(user.totpSecret),
         since: user.totpEnabledAt?.toISOString() ?? "",

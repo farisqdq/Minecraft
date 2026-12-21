@@ -2,7 +2,8 @@ import type { AuthOptions } from "next-auth";
 import CredentialsProvider from "next-auth/providers/credentials";
 import bcrypt from "bcryptjs";
 import { prisma } from "@/lib/prisma";
-import { clearFailures, clientIp, isThrottled, recordFailure } from "@/lib/throttle";
+import { clientIp, failAttempt, isThrottled, passAttempt, refundAttempt, takeAttempt } from "@/lib/throttle";
+import { alertLockedAccount } from "@/lib/login-alert";
 import { loginThrottleKeys } from "@/lib/login-rules";
 import { cookieFrom, readTrustToken, trustCookieName } from "@/lib/device-trust";
 import { open } from "@/lib/sealed";
@@ -55,6 +56,21 @@ function trustedSince(kind: SessionKind, email: string, sessionVersion: number, 
   });
 }
 
+/**
+ * One wrong answer. When it's the one that pauses a real account (or a
+ * trusted device of it), the admins hear about it. An email with no account
+ * is paused just the same, but there is nobody to warn about.
+ */
+async function wrongAnswer(
+  kind: SessionKind,
+  keys: { key: string | null; max: number }[],
+  realEmail: string | null,
+  ip: string | null
+) {
+  const paused = await failAttempt(keys);
+  if (realEmail && paused.some((k) => !k.startsWith("ip:"))) alertLockedAccount(kind, realEmail, ip);
+}
+
 export const authOptions: AuthOptions = {
   session: {
     strategy: "jwt",
@@ -94,19 +110,24 @@ export const authOptions: AuthOptions = {
         // the person sees "try again in 12 minutes" rather than being told
         // their right password is wrong.
         if (await isThrottled(keys.map((k) => k.key))) return null;
+        if (!(await takeAttempt(keys)).allowed) return null;
 
         // A miss on an unknown email counts too, and costs the same time, so
         // neither can be used to learn which emails have accounts.
         const valid = await bcrypt.compare(password, user?.passwordHash ?? DUMMY_HASH);
         if (!user || !valid) {
-          await recordFailure(keys);
+          await wrongAnswer("user", keys, user ? email : null, clientIp(req?.headers));
           return null;
         }
 
         // Two-factor, when it's on. A right password alone gets you as far as
         // being asked for the code.
         if (user.totpSecret) {
-          if (!code) throw new Error(TWO_FACTOR_REQUIRED);
+          if (!code) {
+            // The password was right and this is only half a sign-in, so it isn't a guess.
+            await refundAttempt(keys);
+            throw new Error(TWO_FACTOR_REQUIRED);
+          }
 
           let passed = false;
           if (looksLikeRecoveryCode(code)) {
@@ -137,12 +158,12 @@ export const authOptions: AuthOptions = {
             }
           }
           if (!passed) {
-            await recordFailure(keys);
+            await wrongAnswer("user", keys, user ? email : null, clientIp(req?.headers));
             throw new Error(TWO_FACTOR_INVALID);
           }
         }
 
-        for (const k of keys) if (k.key && !k.key.startsWith("ip:")) await clearFailures(k.key);
+        await passAttempt(keys);
         return {
           id: user.id,
           email: user.email,
@@ -175,10 +196,11 @@ export const authOptions: AuthOptions = {
           trustedSince: account ? trustedSince("tenant", email, account.sessionVersion, req?.headers) : null,
         });
         if (await isThrottled(keys.map((k) => k.key))) return null;
+        if (!(await takeAttempt(keys)).allowed) return null;
 
         const valid = await bcrypt.compare(password, account?.passwordHash ?? DUMMY_HASH);
         if (!account || !valid) {
-          await recordFailure(keys);
+          await wrongAnswer("tenant", keys, account ? email : null, clientIp(req?.headers));
           return null;
         }
 
@@ -187,7 +209,7 @@ export const authOptions: AuthOptions = {
         // place they left. Not counted as a failure: the password was right.
         if (!account.tenant.active) return null;
 
-        for (const k of keys) if (k.key && !k.key.startsWith("ip:")) await clearFailures(k.key);
+        await passAttempt(keys);
         await prisma.tenantAccount.update({
           where: { id: account.id },
           data: { lastLoginAt: new Date() },
@@ -222,16 +244,17 @@ export const authOptions: AuthOptions = {
           trustedSince: owner ? trustedSince("owner", email, owner.sessionVersion, req?.headers) : null,
         });
         if (await isThrottled(keys.map((k) => k.key))) return null;
+        if (!(await takeAttempt(keys)).allowed) return null;
 
         // An owner restored from a backup has no password yet (see the
         // schema); they compare against the dummy like an unknown email.
         const valid = await bcrypt.compare(password, owner?.passwordHash || DUMMY_HASH);
         if (!owner || !owner.passwordHash || !valid) {
-          await recordFailure(keys);
+          await wrongAnswer("owner", keys, owner ? email : null, clientIp(req?.headers));
           return null;
         }
 
-        for (const k of keys) if (k.key && !k.key.startsWith("ip:")) await clearFailures(k.key);
+        await passAttempt(keys);
         await prisma.propertyOwner.update({ where: { id: owner.id }, data: { lastLoginAt: new Date() } });
 
         return { id: owner.id, email: owner.email, name: owner.name, kind: "owner", sv: owner.sessionVersion };

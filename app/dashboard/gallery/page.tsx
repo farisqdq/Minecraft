@@ -1,15 +1,11 @@
-import { notFound, redirect } from "next/navigation";
-import { getCurrentUser } from "@/lib/session";
-import { requireAdmin } from "@/lib/admin-db";
+import { requireAdminPage } from "@/lib/admin-db";
 import { openRepairCount } from "@/lib/requests";
 import { getSummary, phoneBackupConfigured } from "@/lib/phone-backup";
 import GalleryClient from "./GalleryClient";
 
 /** Photos and videos from the company phones — admin only. */
 export default async function GalleryPage() {
-  if (!(await getCurrentUser())) redirect("/login");
-  const admin = await requireAdmin();
-  if (!admin) notFound();
+  const admin = await requireAdminPage();
   const openRepairs = await openRepairCount(admin.id);
 
   let phones: { id: string; name: string }[] = [];

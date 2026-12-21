@@ -30,12 +30,14 @@ export default function AccountClient({
   openRepairs,
   email,
   userLabel,
+  admin,
   initialTwoFactor,
   initialFiles,
 }: {
   openRepairs: number;
   email: string;
   userLabel: string;
+  admin: boolean;
   initialTwoFactor: TwoFactor;
   initialFiles: Files;
 }) {
@@ -216,13 +218,15 @@ export default function AccountClient({
                 <button type="button" className={`${styles.btn} ${styles.small}`} onClick={() => setStep("regenerate")}>
                   New backup codes
                 </button>
-                <button
-                  type="button"
-                  className={`${styles.btn} ${styles.small} ${styles.quiet} ${styles.danger}`}
-                  onClick={() => setStep("disable")}
-                >
-                  Turn off
-                </button>
+                {!admin && (
+                  <button
+                    type="button"
+                    className={`${styles.btn} ${styles.small} ${styles.quiet} ${styles.danger}`}
+                    onClick={() => setStep("disable")}
+                  >
+                    Turn off
+                  </button>
+                )}
               </div>
             </>
           ) : (
@@ -231,6 +235,7 @@ export default function AccountClient({
                 With this on, a stolen or guessed password isn&apos;t enough to get in: signing in also needs
                 the six-digit code from an app on your phone — Google Authenticator, Authy, 1Password, or the
                 iPhone&apos;s Passwords app.
+                {admin && <strong> Admin accounts must turn this on before the Admin, Phones and Gallery pages open.</strong>}
               </p>
               <div className={styles.formFoot} style={{ justifyContent: "flex-start" }}>
                 <button type="button" className={`${styles.btn} ${styles.primary}`} onClick={() => setStep("password")}>

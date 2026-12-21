@@ -1,4 +1,5 @@
 import type { Prisma } from "@prisma/client";
+import { notFound, redirect } from "next/navigation";
 import { prisma } from "@/lib/prisma";
 import { getCurrentUser } from "@/lib/session";
 import { describeAction, type AdminAction } from "@/lib/admin";
@@ -6,10 +7,27 @@ import { describeDevice, pushServiceName } from "@/lib/push-rules";
 
 type Db = Prisma.TransactionClient | typeof prisma;
 
-/** The signed-in admin, or null for anyone else — including every ordinary landlord. */
+/**
+ * The signed-in admin, or null for anyone else, including every ordinary
+ * landlord and an admin who hasn't turned two-factor on. An admin can read
+ * every account's books and the phone backups, so a password alone is never
+ * enough: until two-factor is on, the account is an ordinary landlord's.
+ */
 export async function requireAdmin() {
   const me = await getCurrentUser();
-  return me && me.isAdmin ? me : null;
+  return me && me.isAdmin && me.twoFactor ? me : null;
+}
+
+/**
+ * The same, for pages: signed out goes to sign-in, an admin without
+ * two-factor goes to the place to turn it on, and anyone else sees a 404.
+ */
+export async function requireAdminPage() {
+  const me = await getCurrentUser();
+  if (!me) redirect("/login");
+  if (!me.isAdmin) notFound();
+  if (!me.twoFactor) redirect("/dashboard/account?twofactor=required");
+  return me;
 }
 
 /**

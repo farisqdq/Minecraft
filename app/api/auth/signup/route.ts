@@ -1,13 +1,19 @@
-import { NextResponse } from "next/server";
+import { NextResponse, after } from "next/server";
 import bcrypt from "bcryptjs";
 import { timingSafeEqual } from "crypto";
 import { prisma } from "@/lib/prisma";
 import { normalizeJoinCode } from "@/lib/codes";
 import { MAX_PER_IP, clientIp, ipKey, isThrottled, pauseMessage, recordFailure } from "@/lib/throttle";
-import { bootstrapsAdmin } from "@/lib/admin";
+import { breachedPasswordProblem } from "@/lib/pwned";
+import { emailConfigured, sendEmail } from "@/lib/email";
+import { siteOrigin } from "@/lib/site";
+import { createAccount } from "@/lib/signup-db";
+import { alreadyHaveAccountEmail, confirmSignupEmail, makeSignupToken } from "@/lib/account-links";
 
 /** Accounts one address can create inside the throttle window. */
 const MAX_SIGNUPS_PER_IP = 10;
+/** Signup emails to one inbox inside the throttle window. */
+const MAX_SIGNUPS_PER_EMAIL = 3;
 const signupIpKey = (ip: string | null) => (ip ? `signup:${ip}` : null);
 
 /** Compare without leaking, through timing, how much of the code was right. */
@@ -72,35 +78,41 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "That's too long." }, { status: 400 });
   }
 
-  const existing = await prisma.user.findUnique({ where: { email } });
-  if (existing) {
-    return NextResponse.json({ error: "An account with that email already exists." }, { status: 409 });
-  }
+  const breached = await breachedPasswordProblem(password);
+  if (breached) return NextResponse.json({ error: breached }, { status: 400 });
+
+  // Asking about the same email is limited too, whether or not it has an
+  // account, so nobody's inbox can be filled from here.
+  const emailKey = `signup:email:${email}`;
+  const emailPaused = await isThrottled([emailKey]);
+  if (emailPaused) return NextResponse.json({ error: pauseMessage(emailPaused) }, { status: 429 });
+  await recordFailure([
+    { key: signupKey, max: MAX_SIGNUPS_PER_IP },
+    { key: emailKey, max: MAX_SIGNUPS_PER_EMAIL },
+  ]);
 
   const passwordHash = await bcrypt.hash(password, 12);
-  // The account and, with a join code, its place on that LLC's team go in
-  // together. The code is claimed only while still unused and unexpired, so
-  // two people redeeming it at once can't both get in.
-  const result = await prisma.$transaction(async (tx) => {
-    // A fresh site's owner is its first admin. Only while there is none:
-    // after that, admin comes from another admin, never from an address.
-    const admins = await tx.user.count({ where: { isAdmin: true } });
-    const user = await tx.user.create({
-      data: { email, passwordHash, name: name || null, isAdmin: bootstrapsAdmin(email, admins) },
-    });
-    if (!validJoinCode || !invite) return { joined: null as string | null };
-    const claim = await tx.invite.updateMany({
-      where: { id: invite.id, acceptedAt: null, expiresAt: { gt: new Date() } },
-      data: { acceptedAt: new Date() },
-    });
-    if (claim.count !== 1) return { joined: null };
-    await tx.companyMember.create({ data: { companyId: invite.companyId, userId: user.id, role: invite.role } });
-    return { joined: invite.companyId };
-  });
+  const pending = { email, name, passwordHash, code: validJoinCode ? token : "" };
 
-  // Every account made counts against the address, so an open signup form
-  // can't be used to mint accounts by the thousand.
-  await recordFailure([{ key: signupKey, max: MAX_SIGNUPS_PER_IP }]);
+  // The answer is the same whether or not the email has an account, and it
+  // goes out before anything is looked up. Which of the two emails follows
+  // is only ever seen by whoever reads that inbox, and the account isn't
+  // made until they use the link, so nobody can register someone else's address.
+  if (emailConfigured()) {
+    const origin = siteOrigin(req.url);
+    after(async () => {
+      const existing = await prisma.user.findUnique({ where: { email }, select: { id: true } });
+      const link = `${origin}/signup/confirm?token=${encodeURIComponent(makeSignupToken(process.env.NEXTAUTH_SECRET ?? "", pending))}`;
+      const sent = await sendEmail({ to: email, ...(existing ? alreadyHaveAccountEmail(origin) : confirmSignupEmail(link)) });
+      if (!sent.sent) console.error("signup email not sent:", sent.reason);
+    });
+    return NextResponse.json({ ok: true, checkEmail: true });
+  }
 
-  return NextResponse.json({ ok: true, joinedCompanyId: result.joined });
+  // No way to send email (a local copy, or a site not set up yet): make it now.
+  const made = await createAccount(pending);
+  if (!made.ok) {
+    return NextResponse.json({ error: "Couldn't create that account. If you already have one, sign in or reset its password." }, { status: 409 });
+  }
+  return NextResponse.json({ ok: true, joinedCompanyId: made.joined });
 }
